@@ -1,0 +1,386 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  GUEST
+  CUSTOMER
+  HUB_HOST
+  COMMUNITY_PROMOTER
+  OPERATOR
+  ADMIN
+}
+
+enum BatchStatus {
+  DRAFT
+  OPEN
+  THRESHOLD_REACHED
+  LOCKED
+  SUPPLIER_CONFIRMATION_PENDING
+  SUPPLIER_CONFIRMED
+  FULFILLMENT
+  READY_FOR_PICKUP
+  COMPLETED
+  EXPIRED
+  FAILED
+  REFUND_PENDING
+  REFUNDED
+  CANCELLED
+}
+
+enum OrderStatus {
+  CREATED
+  AWAITING_PAYMENT
+  PROOF_SUBMITTED
+  PAID
+  ALLOCATED_TO_BATCH
+  FULFILLMENT_PENDING
+  READY_FOR_PICKUP
+  PICKED_UP
+  COMPLETED
+  CANCELLED
+  REFUND_PENDING
+  REFUNDED
+  DISPUTED
+}
+
+enum PaymentStatus {
+  CREATED
+  AWAITING_CUSTOMER_PAYMENT
+  PROOF_SUBMITTED
+  UNDER_REVIEW
+  CONFIRMED
+  REJECTED
+  EXPIRED
+  CANCELLED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum PaymentConfirmationSource {
+  MANUAL_REVIEW
+  GATEWAY_WEBHOOK
+  BANK_FILE_IMPORT
+  INTERNAL_WALLET
+}
+
+enum PickupStatus {
+  PENDING
+  QR_GENERATED
+  READY
+  SCANNED
+  COMPLETED
+  EXPIRED
+  INVALID_QR
+  ALREADY_USED
+  DISPUTED
+}
+
+enum LedgerDirection {
+  DEBIT
+  CREDIT
+}
+
+enum AuditActorType {
+  SYSTEM
+  USER
+  OPERATOR
+  HUB_HOST
+  PROVIDER
+}
+
+model User {
+  id          String   @id @default(uuid())
+  phone       String   @unique
+  role        UserRole @default(CUSTOMER)
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  orders      Order[]
+}
+
+model GuestSession {
+  id          String   @id @default(uuid())
+  deviceId    String?
+  cartPayload Json?
+  userId      String?
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+}
+
+model Neighborhood {
+  id        String   @id @default(uuid())
+  name      String
+  city      String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  batches   Batch[]
+  hubs      Hub[]
+}
+
+model Product {
+  id          String           @id @default(uuid())
+  name        String
+  category    String
+  status      String           @default("ACTIVE")
+  createdAt   DateTime         @default(now())
+  variants    ProductVariant[]
+}
+
+model ProductVariant {
+  id          String            @id @default(uuid())
+  productId   String
+  product     Product           @relation(fields: [productId], references: [id])
+  name        String
+  sku         String?           @unique
+  unit        String
+  metadata    Json?
+  createdAt   DateTime          @default(now())
+  supplierProducts SupplierProduct[]
+  batchItems  BatchItem[]
+  orderItems  OrderItem[]
+}
+
+model Supplier {
+  id          String            @id @default(uuid())
+  name        String
+  phone       String?
+  status      String            @default("ACTIVE")
+  createdAt   DateTime          @default(now())
+  products    SupplierProduct[]
+  batches     Batch[]
+}
+
+model SupplierProduct {
+  id               String         @id @default(uuid())
+  supplierId       String
+  supplier         Supplier       @relation(fields: [supplierId], references: [id])
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id])
+  basePriceMinor   BigInt
+  currency         String         @default("AOA")
+  availableQuantity Int           @default(0)
+  minOrderQuantity Int            @default(1)
+  leadTimeHours    Int            @default(24)
+  serviceZones     Json?
+  status           String         @default("ACTIVE")
+  createdAt        DateTime       @default(now())
+}
+
+model Batch {
+  id                 String       @id @default(uuid())
+  neighborhoodId     String
+  neighborhood       Neighborhood @relation(fields: [neighborhoodId], references: [id])
+  supplierId         String?
+  supplier           Supplier?    @relation(fields: [supplierId], references: [id])
+  status             BatchStatus  @default(DRAFT)
+  closeAt            DateTime
+  minThreshold       Int
+  softQuantity       Int          @default(0)
+  confirmedQuantity  Int          @default(0)
+  lockedAt           DateTime?
+  supplierConfirmedAt DateTime?
+  completedAt        DateTime?
+  version            Int          @default(1)
+  metadata           Json?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  items              BatchItem[]
+  orders             Order[]
+}
+
+model BatchItem {
+  id               String         @id @default(uuid())
+  batchId          String
+  batch            Batch          @relation(fields: [batchId], references: [id])
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id])
+  targetQuantity   Int
+  basePriceMinor   BigInt
+  tierPricing      Json?
+  currency         String         @default("AOA")
+}
+
+model Order {
+  id              String      @id @default(uuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id])
+  batchId         String
+  batch           Batch       @relation(fields: [batchId], references: [id])
+  status          OrderStatus @default(CREATED)
+  totalAmountMinor BigInt
+  currency        String      @default("AOA")
+  idempotencyKey  String?     @unique
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  items           OrderItem[]
+  payments        Payment[]
+  pickup          Pickup?
+  disputes        Dispute[]
+}
+
+model OrderItem {
+  id               String         @id @default(uuid())
+  orderId          String
+  order            Order          @relation(fields: [orderId], references: [id])
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id])
+  quantity         Int
+  unitPriceMinor   BigInt
+  totalPriceMinor  BigInt
+}
+
+model Payment {
+  id                  String       @id @default(uuid())
+  orderId             String
+  order               Order        @relation(fields: [orderId], references: [id])
+  method              String       @default("MANUAL_TRANSFER")
+  status              PaymentStatus @default(CREATED)
+  amountMinor         BigInt
+  currency            String       @default("AOA")
+  customerReference   String?
+  proofFileUrl        String?
+  confirmationSource  PaymentConfirmationSource?
+  reviewedBy          String?
+  reviewedAt          DateTime?
+  rejectionReason     String?
+  confirmedAt         DateTime?
+  expiresAt           DateTime?
+  idempotencyKey      String?      @unique
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+}
+
+model LedgerAccount {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  currency    String   @default("AOA")
+  createdAt   DateTime @default(now())
+  entries     LedgerEntry[]
+}
+
+model LedgerEntry {
+  id             String          @id @default(uuid())
+  accountId      String
+  account        LedgerAccount   @relation(fields: [accountId], references: [id])
+  direction      LedgerDirection
+  amountMinor    BigInt
+  currency       String          @default("AOA")
+  referenceType  String
+  referenceId    String
+  journalId      String?
+  idempotencyKey String?         @unique
+  metadata       Json?
+  createdAt      DateTime        @default(now())
+}
+
+model Hub {
+  id             String       @id @default(uuid())
+  neighborhoodId String
+  neighborhood   Neighborhood @relation(fields: [neighborhoodId], references: [id])
+  hostUserId     String?
+  name           String
+  address        String
+  capacity       Int          @default(50)
+  status         String       @default("ACTIVE")
+  createdAt      DateTime     @default(now())
+  pickups        Pickup[]
+}
+
+model Pickup {
+  id           String       @id @default(uuid())
+  orderId      String       @unique
+  order        Order        @relation(fields: [orderId], references: [id])
+  hubId        String
+  hub          Hub          @relation(fields: [hubId], references: [id])
+  status       PickupStatus @default(PENDING)
+  qrNonceHash  String?
+  qrExpiresAt  DateTime?
+  scannedAt    DateTime?
+  completedAt  DateTime?
+  completedBy  String?
+  createdAt    DateTime     @default(now())
+  exceptions   PickupException[]
+}
+
+model PickupException {
+  id          String   @id @default(uuid())
+  pickupId    String
+  pickup      Pickup   @relation(fields: [pickupId], references: [id])
+  reason      String
+  evidence    Json?
+  approvedBy  String?
+  approvedAt  DateTime?
+  status      String   @default("PENDING")
+  createdAt   DateTime @default(now())
+}
+
+model Dispute {
+  id          String   @id @default(uuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id])
+  type        String
+  status      String   @default("OPEN")
+  resolution  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Refund {
+  id             String   @id @default(uuid())
+  orderId         String
+  method          String
+  status          String   @default("REQUESTED")
+  amountMinor     BigInt
+  currency        String   @default("AOA")
+  reason          String
+  idempotencyKey  String?  @unique
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model AuditLog {
+  id             String         @id @default(uuid())
+  actorType      AuditActorType
+  actorId        String?
+  action         String
+  entityType     String
+  entityId       String
+  previousState  Json?
+  nextState      Json?
+  reason         String?
+  traceId        String?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime       @default(now())
+}
+
+model OutboxEvent {
+  id             String   @id @default(uuid())
+  eventType      String
+  aggregateType  String
+  aggregateId    String
+  payload        Json
+  status         String   @default("PENDING")
+  attempts       Int      @default(0)
+  lastError      String?
+  availableAt    DateTime @default(now())
+  processedAt    DateTime?
+  createdAt      DateTime @default(now())
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(uuid())
+  key            String   @unique
+  scope          String
+  requestHash    String
+  responseJson   Json?
+  createdAt      DateTime @default(now())
+  expiresAt      DateTime
+}

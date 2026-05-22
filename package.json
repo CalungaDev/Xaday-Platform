@@ -1,0 +1,22 @@
+{
+  "name": "xaday-platform",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@9.12.0",
+  "scripts": {
+    "dev": "pnpm --filter @xaday/shared build && turbo dev",
+   "build": "pnpm --filter @xaday/shared build && turbo build",
+    "lint": "turbo lint",
+    "test": "turbo test",
+    "format": "prettier --write \"**/*.{ts,tsx,md,json,prisma,yml,yaml}\"",
+    "db:generate": "pnpm --filter @xaday/api prisma:generate",
+    "db:migrate": "pnpm --filter @xaday/api prisma:migrate",
+    "db:studio": "pnpm --filter @xaday/api prisma:studio"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.1",
+    "prettier": "^3.4.2",
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  }
+}
